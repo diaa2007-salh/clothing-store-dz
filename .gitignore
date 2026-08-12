@@ -1,0 +1,22 @@
+# Next.js
+.next/
+out/
+build/
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Prisma v7 — العميل المولَّد ديناميكيًا (راجع output في schema.prisma)
+src/generated/
+
+# صور المنتجات المرفوعة محليًا (راجع src/lib/upload.ts) — ليست جزءًا من الكود
+public/uploads/
+
+# بيئة
+.env
+.env*.local
+
+# أدوات التطوير
+.DS_Store
+*.tsbuildinfo

@@ -1,0 +1,64 @@
+@import "tailwindcss";
+
+/* Tailwind v4: التهيئة أصبحت داخل CSS، لا tailwind.config.js افتراضيًا.
+   هذا السطر يحوّل dark: من متابعة إعداد النظام تلقائيًا إلى تبديل صريح عبر
+   إضافة/إزالة صنف "dark" على <html> (يلزم لزر تبديل الوضع الداكن اليدوي). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* هوية المتجر: نيلي عميق (يستحضر صباغة النيلة التقليدية) + ذهبي دافئ
+     (خيوط التطريز)، بدل التدرجات النمطية (كريمي+طوبي أو أسود+نيون) */
+  --color-ink-950: #14161f;
+  --color-ink-900: #1a2038;
+  --color-ink-800: #202b4e;
+  --color-ink-700: #2c3a63;
+  --color-ink-600: #3d4f80;
+  --color-ink-100: #e7e9f2;
+  --color-ink-50: #f4f5fa;
+
+  --color-gold-700: #8f6423;
+  --color-gold-600: #b8862e;
+  --color-gold-500: #cc9a3f;
+  --color-gold-100: #f3e6cc;
+
+  --color-paper: #faf7f2;
+  --color-paper-dim: #f1ece3;
+
+  --color-success-600: #3f7a5c;
+  --color-success-100: #e1efe7;
+  --color-error-600: #b3432e;
+  --color-error-100: #f6e3de;
+
+  --font-display: "El Messiri", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans Arabic", "IBM Plex Sans", system-ui, sans-serif;
+}
+
+html {
+  font-family: var(--font-body);
+}
+
+body {
+  background-color: var(--color-paper);
+  color: var(--color-ink-900);
+}
+
+.dark body {
+  background-color: var(--color-ink-950);
+  color: var(--color-ink-50);
+}
+
+/* الأرقام (هاتف/أسعار) تُعرض غالبًا بأرقام لاتينية حتى داخل نص عربي —
+   نمنعها من الانعكاس اتجاهيًا داخل سياق RTL */
+.ltr-nums {
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline-block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

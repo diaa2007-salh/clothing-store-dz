@@ -1,0 +1,440 @@
+// =============================================================================
+// schema.prisma — متجر الملابس الإلكتروني (الجزائر)
+// Prisma ORM v7 (Rust-free client, يتطلب Driver Adapter — راجع lib/prisma.ts)
+// =============================================================================
+// ملاحظة: بداية من Prisma v7 لم يعد رابط الاتصال بقاعدة البيانات يُكتب هنا.
+// تم نقله إلى prisma.config.ts (datasource.url). هذا الملف يحدد "شكل" البيانات فقط.
+//
+// ⚠️ تغيير مهم في هذه المراجعة: حُذف Wilaya.deliveryFee (سعر توصيل واحد لكل
+// ولاية) واستُبدل بنموذج ShippingRate (سعرين: منزل/مكتب). هذا يعني أن
+// src/app/api/orders/route.ts المُسلَّم سابقًا (يقرأ wilaya.deliveryFee مباشرة)
+// سيحتاج تحديثًا ليقرأ من ShippingRate بدل ذلك — لم أُعدِّله في هذه المرحلة
+// لأن تحديث الـ Checkout مرحلة لاحقة منفصلة حسب خطتكم. التفاصيل في رسالتي.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// =============================================================================
+// ENUMS
+// =============================================================================
+
+enum Role {
+  ADMIN // صلاحية كاملة: منتجات، طلبات، مستخدمون
+  STAFF // صلاحية محدودة: معالجة الطلبات فقط
+}
+
+enum Gender {
+  MEN
+  WOMEN
+  UNISEX // احتياطي للمستقبل (إكسسوارات مثلاً) — غير مستخدم حاليًا في المواصفات
+}
+
+enum Season {
+  SUMMER
+  WINTER
+  SPRING
+  AUTUMN
+  ALL_SEASON
+}
+
+enum OrderStatus {
+  PENDING // بانتظار تأكيد الاتصال الهاتفي
+  CONFIRMED // تم تأكيد الطلب مع الزبون
+  PROCESSING // قيد التحضير
+  SHIPPED // تم الشحن مع شركة التوصيل
+  DELIVERED // تم التسليم والدفع (COD)
+  CANCELLED // ألغي قبل الشحن
+  RETURNED // رجيع (زبون رفض الاستلام)
+}
+
+// حالة مراجعة الطلب المخفي من طرف الإدارة
+enum ShadowOrderStatus {
+  PENDING_REVIEW // بانتظار مراجعة يدوية
+  CONFIRMED_FRAUD // تأكيد أنه احتيال/طلب وهمي
+  FALSE_POSITIVE // تبيّن أنه طلب حقيقي (خطأ في التصنيف) → يُحوّل لجدول Order
+  IGNORED // تم تجاهله (غير حاسم)
+}
+
+// أسباب تصنيف الطلب كمشكوك فيه — تُستعمل لعرضها للإدارة ولإحصائيات لاحقة
+enum ShadowOrderReason {
+  DUPLICATE_PHONE // نفس رقم الهاتف طلب خلال نافذة 168 ساعة
+  DUPLICATE_FINGERPRINT // نفس بصمة الجهاز طلبت خلال نافذة 168 ساعة
+  VPN_OR_PROXY // اتصال عبر VPN أو Proxy
+  DATACENTER_IP // عنوان IP تابع لمركز بيانات (وليس مزوّد انترنت منزلي/جوال)
+  TOR_BROWSER // اتصال عبر شبكة Tor
+  HIGH_RISK_SCORE // مجموع درجة الخطورة تجاوز العتبة دون سبب واحد قاطع
+  BLACKLISTED_PHONE // رقم الهاتف موجود ضمن القائمة السوداء
+  BLACKLISTED_DEVICE // بصمة الجهاز موجودة ضمن القائمة السوداء
+  SUSPICIOUS_USER_AGENT // User-Agent غير طبيعي (بوت/سكريبت آلي)
+  MISSING_FINGERPRINT // الطلب وصل بدون بصمة جهاز (قد يكون تلاعبًا في الطلب المباشر عبر API)
+  RATE_LIMIT_EXCEEDED // عدد محاولات كبير جدًا في وقت قصير من نفس المصدر
+  OTHER
+}
+
+enum BlacklistType {
+  PHONE
+  DEVICE_FINGERPRINT
+  IP_ADDRESS
+}
+
+// نوع التوصيل: يفرق أغلب مزوّدي التوصيل الجزائريين (Yalidine وغيرها) بين
+// التوصيل للمنزل (أغلى) والتوصيل لمكتب الشركة/نقطة استلام (أرخص)، بسعر مختلف
+// لكل ولاية — انظر ShippingRate أدناه.
+enum DeliveryType {
+  HOME // توصيل للمنزل
+  DESK // توصيل لمكتب/نقطة استلام (Stop Desk)
+}
+
+// =============================================================================
+// المستخدمون — لوحة الإدارة فقط (Checkout يعمل بدون تسجيل دخول للزبون)
+// =============================================================================
+
+model User {
+  id       String  @id @default(cuid())
+  name     String
+  email    String  @unique
+  password String // ⚠️ يجب تخزينه مُشفّرًا دائمًا (bcrypt / argon2) — لا تُخزّن نصًا صريحًا أبدًا
+  role     Role    @default(STAFF)
+  isActive Boolean @default(true)
+
+  processedOrders      Order[]          @relation("OrderProcessedBy")
+  reviewedShadowOrders ShadowOrder[]    @relation("ShadowOrderReviewedBy")
+  blacklistEntries     BlacklistEntry[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("users")
+}
+
+// =============================================================================
+// الفئات (شجرة: رجالي/نسائي كفئات جذر، والفئات الفرعية تحتها)
+// =============================================================================
+
+model Category {
+  id           String     @id @default(cuid())
+  name         String // مثال: "قمصان"
+  slug         String     @unique // مثال: "men-shirts"
+  parentId     String?
+  parent       Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children     Category[] @relation("CategoryTree")
+  products     Product[]
+  displayOrder Int        @default(0)
+  isActive     Boolean    @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([parentId])
+  @@map("categories")
+}
+
+// =============================================================================
+// المنتجات
+// =============================================================================
+
+model Product {
+  id             String   @id @default(cuid())
+  name           String
+  slug           String   @unique
+  description    String?
+  price          Decimal  @default(0) @db.Decimal(10, 2)
+  compareAtPrice Decimal? @db.Decimal(10, 2) // السعر قبل التخفيض (لعرض شطب السعر)
+  sku            String?  @unique
+
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  // مكرر عمدًا فوق التصنيف الهرمي: يسمح بفلترة سريعة لصفحة "رجالي/نسائي" الرئيسية
+  // بدون الحاجة لـ JOIN عبر Category.parent في كل استعلام على الصفحة الرئيسية.
+  gender Gender
+  season Season?
+
+  images     ProductImage[]
+  variants   ProductVariant[]
+  orderItems OrderItem[]
+
+  shadowOrderItems ShadowOrderItem[]
+
+  isActive   Boolean @default(true)
+  isFeatured Boolean @default(false)
+
+  // salesCount: عداد إجمالي يُحدَّث عند كل طلب مؤكَّد، يُستعمل لفرز "الأكثر استخدامًا/مبيعًا"
+  // ملاحظة: قسم "الأكثر مبيعًا هذا الأسبوع" بالصفحة الرئيسية يُحسب ديناميكيًا بتجميع
+  // OrderItem خلال آخر 7 أيام (وليس من هذا الحقل، لأنه تراكمي منذ إنشاء المنتج)
+  salesCount Int @default(0)
+  viewCount  Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([categoryId])
+  @@index([gender])
+  @@index([salesCount])
+  @@map("products")
+}
+
+model ProductImage {
+  id           String  @id @default(cuid())
+  url          String
+  altText      String?
+  displayOrder Int     @default(0)
+
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId])
+  @@map("product_images")
+}
+
+// المقاسات/الألوان — كل قطعة قماش عادة لها مقاس ولون بمخزون منفصل
+model ProductVariant {
+  id       String  @id @default(cuid())
+  size     String? // S / M / L / XL أو رقم حذاء
+  color    String?
+  colorHex String? // لعرض دائرة اللون في الواجهة، مثال: "#1E3A8A"
+  stock    Int     @default(0)
+  sku      String? @unique
+
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  orderItems       OrderItem[]
+  shadowOrderItems ShadowOrderItem[]
+
+  @@unique([productId, size, color])
+  @@map("product_variants")
+}
+
+// =============================================================================
+// الولايات والبلديات (58 ولاية جزائرية) — تُعبّأ عبر prisma/seed.ts في خطوة لاحقة
+// =============================================================================
+
+model Wilaya {
+  id     Int     @id // كود الولاية الرسمي 1-58 (وليس autoincrement، لضمان تطابق الترقيم الرسمي)
+  code   String  @unique // "01".."58" كنص لعرضه كما هو معتاد
+  name   String // الاسم بالعربية
+  nameFr String? // الاسم بالفرنسية (شائع الاستعمال في التوصيل بالجزائر)
+
+  communes     Commune[]
+  orders       Order[]
+  shadowOrders ShadowOrder[]
+  shippingRate ShippingRate?
+
+  @@map("wilayas")
+}
+
+model Commune {
+  id       String  @id @default(cuid())
+  name     String
+  nameFr   String?
+  wilayaId Int
+  wilaya   Wilaya  @relation(fields: [wilayaId], references: [id])
+
+  orders       Order[]
+  shadowOrders ShadowOrder[]
+
+  @@index([wilayaId])
+  @@map("communes")
+}
+
+// سعر التوصيل لكل ولاية، بتعريفتين (منزل/مكتب) بدل حقل واحد على Wilaya —
+// نموذج مستقل (وليس مجرد حقلين إضافيين) حتى يسهل لاحقًا: تتبّع تاريخ تغيّر
+// الأسعار، أو دعم أكثر من مزوّد توصيل بأسعار مختلفة لكل ولاية دون تعديل الجدول.
+model ShippingRate {
+  id       String @id @default(cuid())
+  wilayaId Int    @unique
+  wilaya   Wilaya @relation(fields: [wilayaId], references: [id], onDelete: Cascade)
+
+  homeFee         Decimal @default(0) @db.Decimal(10, 2) // توصيل للمنزل
+  deskFee         Decimal @default(0) @db.Decimal(10, 2) // توصيل لمكتب/نقطة استلام
+  isDeskAvailable Boolean @default(true) // بعض الولايات النائية قد لا يتوفر بها مكتب استلام
+
+  updatedAt DateTime @updatedAt
+
+  @@map("shipping_rates")
+}
+
+// نموذج إعدادات وحيد الصف (Singleton) — يُقرأ/يُكتب دائمًا بـ id=1 على مستوى
+// التطبيق (انظر lib/settings.ts). لا حقل "سعر شحن افتراضي" هنا عمدًا: ShippingRate
+// لكل ولاية أشمل ويغني عنه بلا تعارض بين مصدرين للسعر.
+model StoreSettings {
+  id               Int      @id @default(1)
+  antiFraudEnabled Boolean  @default(true)
+  updatedAt        DateTime @updatedAt
+
+  @@map("store_settings")
+}
+
+// =============================================================================
+// الطلبات (Orders) — الطلبات التي اجتازت فحص مكافحة الاحتيال
+// =============================================================================
+
+model Order {
+  id          String @id @default(cuid())
+  orderNumber String @unique // رقم مرجعي يظهر للزبون، مثال: ORD-000123
+
+  // بيانات الزبون (Checkout بدون تسجيل دخول)
+  firstName       String
+  lastName        String
+  phone           String // كما أدخله الزبون
+  phoneNormalized String // موحّد لأغراض المقارنة/كشف التكرار — انظر lib/anti-fraud/phone.ts
+
+  wilayaId  Int
+  wilaya    Wilaya  @relation(fields: [wilayaId], references: [id])
+  communeId String
+  commune   Commune @relation(fields: [communeId], references: [id])
+  address   String? // عنوان إضافي / أقرب معلَم (اختياري)
+  notes     String? // ملاحظات الزبون
+
+  items       OrderItem[]
+  itemsCount  Int         @default(1) // مجموع القطع — محسوب ومخزَّن (denormalized) لعرض سريع
+  totalAmount Decimal     @default(0) @db.Decimal(10, 2)
+
+  deliveryType DeliveryType @default(HOME)
+  deliveryFee  Decimal      @default(0) @db.Decimal(10, 2) // نسخة عن ShippingRate وقت الطلب (لا يتأثر بتغيير السعر لاحقًا)
+
+  status OrderStatus @default(PENDING)
+
+  processedById String?
+  processedBy   User?   @relation("OrderProcessedBy", fields: [processedById], references: [id])
+
+  // بيانات الحماية من الاحتيال — تُحفظ أيضًا للطلبات المقبولة لأغراض التدقيق
+  // وتحليل الأنماط لاحقًا (حتى الطلب "النظيف" اليوم قد يفيد في كشف نمط مستقبلي)
+  ipAddress         String?
+  userAgent         String?
+  deviceFingerprint String?
+  fingerprintData   Json? // بيانات البصمة الخام: الشاشة، اللغة، المنطقة الزمنية...
+  riskScore         Int     @default(0) // 0-100، الدرجة وقت قبول الطلب
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([phoneNormalized])
+  @@index([deviceFingerprint])
+  @@index([status])
+  @@index([createdAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id        String  @id @default(cuid())
+  quantity  Int     @default(1)
+  unitPrice Decimal @db.Decimal(10, 2) // سعر الوحدة وقت الطلب (لا يتأثر بتغيير سعر المنتج لاحقًا)
+
+  orderId String
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+
+  variantId String?
+  // SetNull (وليس الافتراضي Restrict): يسمح بحذف/استبدال متغيّر (مقاس/لون)
+  // حتى لو ورد سابقًا في طلبات — الطلب القديم يحتفظ بسعره وكميته ومنتجه
+  // (unitPrice/quantity/product) كاملةً، ويفقد فقط الإشارة الحيّة لخيار
+  // المقاس/اللون المحذوف تحديدًا. بدون هذا، محاولة تعديل متغيّرات منتج له
+  // تاريخ طلبات تفشل بخطأ قيد مرجعي (Foreign Key) عند حذف Variant قديم.
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@map("order_items")
+}
+
+// =============================================================================
+// محرك مكافحة الاحتيال: الطلبات المخفية (Shadow Orders)
+// طلب يُصنَّف "مشكوك فيه/مزوّر" يُحفظ هنا فقط، ولا يظهر أبدًا ضمن Order أو أي
+// تقرير/تحليل مبيعات عادي. هذا الفصل الفيزيائي بين الجدولين (بدل حقل isShadow
+// على جدول واحد) يمنع أي نسيان لفلتر "WHERE" في أحد التقارير من تسريب طلب وهمي.
+// =============================================================================
+
+model ShadowOrder {
+  id String @id @default(cuid())
+
+  firstName       String
+  lastName        String
+  phone           String
+  phoneNormalized String
+
+  // اختيارية هنا (خلافًا لجدول Order) لأن بعض الطلبات المزيّفة قد تصل مباشرة
+  // عبر استدعاء API بدون المرور بواجهة الإدخال، فقد تكون بعض الحقول ناقصة/غير صالحة
+  wilayaId  Int?
+  wilaya    Wilaya?  @relation(fields: [wilayaId], references: [id])
+  communeId String?
+  commune   Commune? @relation(fields: [communeId], references: [id])
+  address   String?
+  notes     String?
+
+  items       ShadowOrderItem[]
+  totalAmount Decimal           @default(0) @db.Decimal(10, 2)
+  deliveryType DeliveryType?
+
+  // بيانات الحماية من الاحتيال — جوهر هذا الجدول
+  ipAddress         String?
+  userAgent         String?
+  deviceFingerprint String?
+  fingerprintData   Json?
+  isVpnOrProxy      Boolean?
+  isDatacenterIp    Boolean?
+  ipCountry         String?
+  browserFlags      String[] // مثال: ["INCOGNITO", "BRAVE", "TOR"]
+  riskScore         Int                 @default(0)
+  reasons           ShadowOrderReason[]
+  reasonDetails     String? // شرح نصي مختصر يُعرض للمُراجِع في لوحة الإدارة
+
+  status       ShadowOrderStatus @default(PENDING_REVIEW)
+  reviewedById String?
+  reviewedBy   User?             @relation("ShadowOrderReviewedBy", fields: [reviewedById], references: [id])
+  reviewedAt   DateTime?
+  reviewNotes  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([phoneNormalized])
+  @@index([deviceFingerprint])
+  @@index([status])
+  @@index([createdAt])
+  @@map("shadow_orders")
+}
+
+model ShadowOrderItem {
+  id        String  @id @default(cuid())
+  quantity  Int     @default(1)
+  unitPrice Decimal @default(0) @db.Decimal(10, 2)
+
+  shadowOrderId String
+  shadowOrder   ShadowOrder @relation(fields: [shadowOrderId], references: [id], onDelete: Cascade)
+
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+
+  variantId String?
+  variant   ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@map("shadow_order_items")
+}
+
+// قائمة سوداء دائمة: تُغذَّى يدويًا من الإدارة بعد مراجعة ShadowOrder وتأكيد الاحتيال
+// (status = CONFIRMED_FRAUD)، فتصبح الطلبات القادمة بنفس القيمة تُرفض/تُحوَّل تلقائيًا
+// دون الحاجة لإعادة حساب كل إشارات الخطر من الصفر في كل مرة.
+model BlacklistEntry {
+  id     String        @id @default(cuid())
+  type   BlacklistType
+  value  String // رقم هاتف موحّد / بصمة جهاز / عنوان IP
+  reason String?
+
+  addedById String?
+  addedBy   User?   @relation(fields: [addedById], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@unique([type, value])
+  @@index([type, value])
+  @@map("blacklist_entries")
+}
