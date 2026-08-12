@@ -146,7 +146,7 @@ export async function POST(request: NextRequest) {
           ipAddress,
           userAgent,
           deviceFingerprint: data.device.fingerprint,
-          fingerprintData: data.device.fingerprintData,
+          fingerprintData: (data.device.fingerprintData || {}) as any,
           isVpnOrProxy: risk.ip.isVpnOrProxy,
           isDatacenterIp: risk.ip.isDatacenter,
           ipCountry: risk.ip.country,
@@ -191,7 +191,7 @@ export async function POST(request: NextRequest) {
         ipAddress,
         userAgent,
         deviceFingerprint: data.device.fingerprint,
-        fingerprintData: data.device.fingerprintData,
+        fingerprintData: (data.device.fingerprintData || {}) as any,
         riskScore: risk.riskScore,
         items: {
           create: priced.items.map(({ productId, variantId, quantity, unitPrice }) => ({

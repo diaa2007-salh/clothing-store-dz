@@ -91,7 +91,7 @@ async function getBestSellersThisWeek(): Promise<ProductCardData[]> {
     _sum: { quantity: true },
     orderBy: { _sum: { quantity: "desc" } },
     take: 8,
-  })) as { productId: string; _sum: { quantity: number | null } }[];
+  } as any)) as { productId: string; _sum: { quantity: number | null } }[];
 
   if (grouped.length === 0) {
     // متجر جديد بلا مبيعات فعلية بعد — نعرض المنتجات المُميَّزة بدل قسم فارغ
