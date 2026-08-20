@@ -95,14 +95,15 @@ export function CheckoutForm() {
     }
   }, [shippingRate, values.deliveryType]);
 
-  // تُجمع بصمة الجهاز فور فتح الصفحة (لا عند الإرسال) حتى تكون جاهزة غالبًا
-  // قبل أن ينهي الزبون تعبئة النموذج — نمرر Promise واحدًا عبر ref حتى لا
-  // نعيد حساب Canvas/WebGL في كل رندر
+  // تُجمع بصمة الجهاز في المتصفح فقط، بعد تركيب المكوّن، لأن هذه المكتبات
+  // تعتمد على window/navigator/indexedDB ولا يمكن استخدامها خلال SSR أو عند
+  // إنشاء صفحات ثابتة. نُخزّن Promise واحدًا في ref لتفادي إعادة الحساب في كل render.
   const deviceSignalsRef = useRef<Promise<DeviceSignals> | null>(null);
-  if (deviceSignalsRef.current === null) {
-    deviceSignalsRef.current = collectDeviceSignals();
-  }
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (deviceSignalsRef.current === null) {
+      deviceSignalsRef.current = collectDeviceSignals();
+    }
     deviceSignalsRef.current?.catch(() => {
       /* fallback داخلي في collectDeviceSignals يتكفّل بالحالة الفاشلة */
     });

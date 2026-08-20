@@ -30,6 +30,18 @@ function getFpAgent(): Promise<FpAgent> {
 }
 
 export async function collectDeviceSignals(): Promise<DeviceSignals> {
+  const browser = typeof window !== "undefined" && typeof navigator !== "undefined";
+
+  if (!browser) {
+    return {
+      fingerprint: "server-fallback",
+      fingerprintData: { fingerprintSource: "server" },
+      userAgent: "server-render",
+      timezone: safeTimezone(),
+      language: undefined,
+    };
+  }
+
   const [fpResult, incognitoResult, braveResult, torResult, headlessResult] =
     await Promise.allSettled([
       getFpAgent().then((agent) => agent.get()),
@@ -90,10 +102,14 @@ function safeTimezone(): string | undefined {
  * حاليًا — إن أردتم ذلك لاحقًا يمكن الاعتماد على fingerprintSource أعلاه.
  */
 function fallbackFingerprint(): string {
+  const userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "server-render";
+  const language = typeof navigator !== "undefined" ? navigator.language : "und";
+  const screen = typeof window !== "undefined" ? `${window.screen.width}x${window.screen.height}` : "server";
+
   const raw = [
-    navigator.userAgent,
-    navigator.language,
-    `${window.screen.width}x${window.screen.height}`,
+    userAgent,
+    language,
+    screen,
     safeTimezone() ?? "",
     new Date().getTimezoneOffset(),
   ].join("|");
