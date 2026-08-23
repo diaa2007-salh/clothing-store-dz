@@ -7,7 +7,7 @@
 // وليس بديلًا عن حماية حقيقية (Rate limiting / CAPTCHA على مستوى الخادم).
 
 export function detectHeadless(): boolean {
-  if (typeof navigator === "undefined") return false;
+  if (typeof navigator === "undefined" || typeof window === "undefined") return false;
 
   if (navigator.webdriver === true) return true;
 

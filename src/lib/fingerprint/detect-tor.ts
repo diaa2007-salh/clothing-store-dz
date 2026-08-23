@@ -12,7 +12,7 @@
 // 3) قائمة لغات محدودة جدًا (عادة en-US فقط) بغض النظر عن لغة النظام الفعلية.
 
 export function detectTor(): boolean {
-  if (typeof window === "undefined") return false;
+  if (typeof window === "undefined" || typeof navigator === "undefined") return false;
 
   let signals = 0;
 
