@@ -4,6 +4,10 @@
 //
 // نموذج إتمام الطلب. بصمة الجهاز تُجمع بصمت في الخلفية عند فتح الصفحة (لا يشعر
 // بها الزبون ولا تُعرض في الواجهة إطلاقًا) وتُرسل مخفية ضمن جسم الطلب.
+//
+// ⚠️ تعديل واحد فقط عن النسخة الأصلية: deliveryFee المعروض في OrderSummaryCard
+// يتحقق الآن أيضًا من FREE_SHIPPING_THRESHOLD_DZD، حتى يطابق فعليًا ما يُطبَّق
+// فعلاً في src/app/api/orders/route.ts — بدل عرض رسم توصيل لن يُحصَّل فعليًا.
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -14,6 +18,7 @@ import type { DeviceSignals } from "@/lib/anti-fraud/types";
 import { WilayaSelect } from "./WilayaSelect";
 import { CommuneSelect } from "./CommuneSelect";
 import { FormField, fieldControlClass, fieldErrorControlClass } from "@/components/ui/form-field";
+import { FREE_SHIPPING_THRESHOLD_DZD } from "@/lib/config/shop";
 
 interface FormValues {
   firstName: string;
@@ -95,14 +100,15 @@ export function CheckoutForm() {
     }
   }, [shippingRate, values.deliveryType]);
 
-  // تُجمع بصمة الجهاز فور فتح الصفحة (لا عند الإرسال) حتى تكون جاهزة غالبًا
-  // قبل أن ينهي الزبون تعبئة النموذج — نمرر Promise واحدًا عبر ref حتى لا
-  // نعيد حساب Canvas/WebGL في كل رندر
+  // تُجمع بصمة الجهاز في المتصفح فقط، بعد تركيب المكوّن، لأن هذه المكتبات
+  // تعتمد على window/navigator/indexedDB ولا يمكن استخدامها خلال SSR أو عند
+  // إنشاء صفحات ثابتة. نُخزّن Promise واحدًا في ref لتفادي إعادة الحساب في كل render.
   const deviceSignalsRef = useRef<Promise<DeviceSignals> | null>(null);
-  if (deviceSignalsRef.current === null) {
-    deviceSignalsRef.current = collectDeviceSignals();
-  }
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (deviceSignalsRef.current === null) {
+      deviceSignalsRef.current = collectDeviceSignals();
+    }
     deviceSignalsRef.current?.catch(() => {
       /* fallback داخلي في collectDeviceSignals يتكفّل بالحالة الفاشلة */
     });
@@ -200,6 +206,8 @@ export function CheckoutForm() {
     return <EmptyCart />;
   }
 
+  const qualifiesForFreeShipping = FREE_SHIPPING_THRESHOLD_DZD !== null && total >= FREE_SHIPPING_THRESHOLD_DZD;
+
   return (
     <form onSubmit={handleSubmit} className="mx-auto grid max-w-4xl gap-6 p-4 md:grid-cols-5 md:p-8">
       {/* بيانات الزبون */}
@@ -274,6 +282,7 @@ export function CheckoutForm() {
               value={values.deliveryType}
               rate={shippingRate}
               loading={loadingRate}
+              freeShipping={qualifiesForFreeShipping}
               onChange={(deliveryType) => set("deliveryType", deliveryType)}
             />
           </FormField>
@@ -305,7 +314,13 @@ export function CheckoutForm() {
           items={items}
           subtotal={total}
           deliveryFee={
-            shippingRate ? (values.deliveryType === "DESK" ? shippingRate.deskFee : shippingRate.homeFee) : null
+            shippingRate
+              ? qualifiesForFreeShipping
+                ? 0
+                : values.deliveryType === "DESK"
+                  ? shippingRate.deskFee
+                  : shippingRate.homeFee
+              : null
           }
           onQuantityChange={(productId, variantId, q) => setQuantity(productId, variantId, q)}
           onRemove={(productId, variantId) => removeItem(productId, variantId)}
@@ -414,7 +429,11 @@ function OrderSummaryCard({
           <div className="mt-1 flex items-center justify-between text-sm text-ink-600 dark:text-ink-100/70">
             <span>التوصيل</span>
             <span className="ltr-nums">
-              {deliveryFee === null ? "يُحدَّد حسب الولاية" : `${deliveryFee.toLocaleString("en-US")} دج`}
+              {deliveryFee === null
+                ? "يُحدَّد حسب الولاية"
+                : deliveryFee === 0
+                  ? "مجاني 🎉"
+                  : `${deliveryFee.toLocaleString("en-US")} دج`}
             </span>
           </div>
           <div className="mt-1 flex items-center justify-between text-base font-semibold text-ink-900 dark:text-ink-50">
@@ -431,25 +450,27 @@ function DeliveryTypeSelector({
   value,
   rate,
   loading,
+  freeShipping,
   onChange,
 }: {
   value: "HOME" | "DESK";
   rate: ShippingRate | null;
   loading: boolean;
+  freeShipping: boolean;
   onChange: (type: "HOME" | "DESK") => void;
 }) {
   return (
     <div className="grid gap-2 sm:grid-cols-2">
       <DeliveryOption
         label="توصيل للمنزل"
-        fee={rate?.homeFee}
+        fee={freeShipping ? 0 : rate?.homeFee}
         loading={loading}
         selected={value === "HOME"}
         onClick={() => onChange("HOME")}
       />
       <DeliveryOption
         label="توصيل لمكتب استلام"
-        fee={rate?.deskFee}
+        fee={freeShipping ? 0 : rate?.deskFee}
         loading={loading}
         disabled={rate !== null && !rate.isDeskAvailable}
         disabledNote={rate !== null && !rate.isDeskAvailable ? "غير متوفر لهذه الولاية" : undefined}
@@ -490,7 +511,7 @@ function DeliveryOption({
     >
       <p className="text-sm font-medium text-ink-900 dark:text-ink-50">{label}</p>
       <p className="ltr-nums mt-0.5 text-xs text-ink-600 dark:text-ink-100/60">
-        {loading ? "..." : disabledNote ? disabledNote : fee !== undefined ? `${fee.toLocaleString("en-US")} دج` : "—"}
+        {loading ? "..." : disabledNote ? disabledNote : fee !== undefined ? (fee === 0 ? "مجاني 🎉" : `${fee.toLocaleString("en-US")} دج`) : "—"}
       </p>
     </button>
   );

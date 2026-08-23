@@ -1,11 +1,16 @@
 "use client";
 
 // src/components/shop/AddToCartPanel.tsx
+//
+// "اشترِ الآن" لم يعد يوجّه إلى /checkout — يفتح QuickOrderForm مباشرة تحت
+// الأزرار (طلب سريع لمنتج واحد بلا مغادرة الصفحة). "أضف للسلة" لم يتغيّر:
+// يبقى المسار المتعدد المنتجات عبر السلة/checkout الكامل كما هو.
 
-import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
-import { Check, Minus, Plus, ShoppingBag } from "lucide-react";
+import { useMemo, useRef, useState, useEffect } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { Check, Minus, Plus, ShoppingBag, Zap } from "lucide-react";
 import { useCartStore } from "@/store/cart-store";
+import { QuickOrderForm } from "@/components/checkout/QuickOrderForm";
 
 export interface VariantOption {
   id: string;
@@ -24,9 +29,9 @@ export interface AddToCartProductInfo {
 }
 
 export function AddToCartPanel({ product, variants }: { product: AddToCartProductInfo; variants: VariantOption[] }) {
-  const router = useRouter();
   const addItem = useCartStore((s) => s.addItem);
   const openCart = useCartStore((s) => s.openCart);
+  const formAnchorRef = useRef<HTMLDivElement>(null);
 
   const sizes = useMemo(() => uniqueInOrder(variants.map((v) => v.size).filter((s): s is string => Boolean(s))), [variants]);
   const colors = useMemo(
@@ -38,6 +43,7 @@ export function AddToCartPanel({ product, variants }: { product: AddToCartProduc
   const [selectedColor, setSelectedColor] = useState<string | null>(colors.length > 0 ? colors[0] : null);
   const [quantity, setQuantity] = useState(1);
   const [justAdded, setJustAdded] = useState(false);
+  const [showQuickOrder, setShowQuickOrder] = useState(false);
 
   const hasVariants = variants.length > 0;
   const selectedVariant = hasVariants
@@ -47,6 +53,13 @@ export function AddToCartPanel({ product, variants }: { product: AddToCartProduc
   const isSelectable = !hasVariants || Boolean(selectedVariant);
   const maxQuantity = selectedVariant ? selectedVariant.stock : hasVariants ? 0 : 20;
   const outOfStock = hasVariants && (!selectedVariant || selectedVariant.stock === 0);
+  const isLowStock = Boolean(selectedVariant && selectedVariant.stock > 0 && selectedVariant.stock <= 5);
+
+  useEffect(() => {
+    if (showQuickOrder) {
+      formAnchorRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [showQuickOrder]);
 
   function buildCartItem() {
     return {
@@ -71,8 +84,7 @@ export function AddToCartPanel({ product, variants }: { product: AddToCartProduc
 
   function handleBuyNow() {
     if (!isSelectable || outOfStock) return;
-    addItem(buildCartItem(), quantity);
-    router.push("/checkout");
+    setShowQuickOrder((v) => !v);
   }
 
   return (
@@ -121,8 +133,9 @@ export function AddToCartPanel({ product, variants }: { product: AddToCartProduc
         </div>
       )}
 
-      {outOfStock && (
-        <p className="text-sm font-medium text-error-600">هذا الخيار غير متوفر حاليًا بالمخزون</p>
+      {outOfStock && <p className="text-sm font-medium text-error-600">هذا الخيار غير متوفر حاليًا بالمخزون</p>}
+      {!outOfStock && isLowStock && (
+        <p className="text-sm font-medium text-error-600">⚡ متبقي {selectedVariant!.stock} فقط بهذا المقاس</p>
       )}
 
       <div>
@@ -151,8 +164,9 @@ export function AddToCartPanel({ product, variants }: { product: AddToCartProduc
         <button
           onClick={handleBuyNow}
           disabled={!isSelectable || outOfStock}
-          className="flex flex-1 items-center justify-center rounded-xl bg-ink-800 px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-ink-700 disabled:opacity-50 dark:bg-gold-600 dark:text-ink-950 dark:hover:bg-gold-500"
+          className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-ink-800 px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-ink-700 disabled:opacity-50 dark:bg-gold-600 dark:text-ink-950 dark:hover:bg-gold-500"
         >
+          <Zap className="size-4" />
           اشترِ الآن
         </button>
         <button
@@ -163,6 +177,29 @@ export function AddToCartPanel({ product, variants }: { product: AddToCartProduc
           {justAdded ? <Check className="size-4" /> : <ShoppingBag className="size-4" />}
           {justAdded ? "أُضيف للسلة" : "أضف للسلة"}
         </button>
+      </div>
+
+      <div ref={formAnchorRef}>
+        <AnimatePresence initial={false}>
+          {showQuickOrder && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.25, ease: "easeOut" }}
+              className="overflow-hidden"
+            >
+              <div className="pt-1">
+                <QuickOrderForm
+                  productId={product.id}
+                  variantId={selectedVariant?.id}
+                  quantity={quantity}
+                  unitPrice={product.price}
+                />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

@@ -41,8 +41,6 @@ export async function CategoryBrowsePage({
 
   const activeCategory = subcategorySlug ? subcategories.find((c) => c.slug === subcategorySlug) : undefined;
 
-  // رابط فئة فرعية غير موجود (سلوغ خاطئ) — نتعامل معه كـ "بلا تصفية فئة" بدل
-  // صفحة فارغة صامتة؛ لو أردتم 404 صريحة بدل ذلك بدّلوا هذا بـ notFound()
   const categoryFilter = activeCategory
     ? { categoryId: activeCategory.id }
     : rootCategory
@@ -79,7 +77,11 @@ export async function CategoryBrowsePage({
       orderBy,
       skip: (page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
-      include: { images: { take: 1, orderBy: { displayOrder: "asc" } } },
+      include: {
+        // take: 2 (كان 1) — الصورة الثانية تُستعمل الآن في تأثير الـ hover بالبطاقة
+        images: { take: 2, orderBy: { displayOrder: "asc" } },
+        variants: { select: { id: true, size: true, color: true, stock: true } },
+      },
     }),
     prisma.product.count({ where }),
   ]);
@@ -113,12 +115,15 @@ export async function CategoryBrowsePage({
             <ProductCard
               key={p.id}
               product={{
+                id: p.id,
                 slug: p.slug,
                 name: p.name,
                 price: Number(p.price),
                 compareAtPrice: p.compareAtPrice ? Number(p.compareAtPrice) : null,
                 imageUrl: p.images[0]?.url ?? null,
+                secondaryImageUrl: p.images[1]?.url ?? null,
                 isFeatured: p.isFeatured,
+                variants: p.variants,
               }}
             />
           ))}
@@ -129,11 +134,7 @@ export async function CategoryBrowsePage({
         page={page}
         totalPages={totalPages}
         basePath={activeCategory ? `/${genderPath}/${activeCategory.slug}` : `/${genderPath}`}
-        currentParams={{
-          sort: searchParams.sort,
-          minPrice: searchParams.minPrice,
-          maxPrice: searchParams.maxPrice,
-        }}
+        currentParams={{ sort: searchParams.sort, minPrice: searchParams.minPrice, maxPrice: searchParams.maxPrice }}
       />
     </main>
   );

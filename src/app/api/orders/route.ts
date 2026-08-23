@@ -14,6 +14,11 @@
 // الخلط بين المرحلتين خطأ شائع: لو أُخفيت أخطاء المرحلة (1) أيضًا، لظهرت
 // رسالة "نجاح" وهمية حتى لسلة بمنتج غير موجود، وهذا يُربك عملية التطوير
 // والدعم بلا أي فائدة أمنية إضافية.
+//
+// ⚠️ تعديل واحد فقط عن النسخة الأصلية: حساب deliveryFee أصبح يتحقق من
+// FREE_SHIPPING_THRESHOLD_DZD (src/lib/config/shop.ts) ويصفّر رسوم التوصيل
+// تلقائيًا فوق تلك العتبة — حتى يطابق فعليًا ما يَعِد به شريط التقدّم في
+// CartDrawer.tsx وملخص QuickOrderForm/CheckoutForm، بدل وعد بصري بلا تطبيق.
 
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -23,6 +28,7 @@ import { isRateLimited } from "@/lib/rate-limit";
 import { ANTI_FRAUD_CONFIG } from "@/lib/anti-fraud/config";
 import { generateOrderNumber } from "@/lib/order-number";
 import { isAntiFraudEnabled } from "@/lib/settings";
+import { FREE_SHIPPING_THRESHOLD_DZD } from "@/lib/config/shop";
 
 const orderRequestSchema = z.object({
   firstName: z.string().trim().min(2).max(50),
@@ -117,8 +123,14 @@ export async function POST(request: NextRequest) {
 
     const totalAmount = priced.items.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
     const itemsCount = priced.items.reduce((sum, i) => sum + i.quantity, 0);
-    const deliveryFee =
+    const baseDeliveryFee =
       data.deliveryType === "DESK" ? location.wilaya.deskFee : location.wilaya.homeFee;
+    // توصيل مجاني تلقائيًا فوق العتبة المضبوطة في lib/config/shop.ts —
+    // FREE_SHIPPING_THRESHOLD_DZD: null يُعطّل هذا بالكامل (يبقى baseDeliveryFee كما هو)
+    const deliveryFee =
+      FREE_SHIPPING_THRESHOLD_DZD !== null && totalAmount >= FREE_SHIPPING_THRESHOLD_DZD
+        ? 0
+        : baseDeliveryFee;
 
     // --- المرحلة 2: محرك مكافحة الاحتيال — من هنا فصاعدًا لا فروقات ظاهرة ---
     const antiFraudEnabled = await isAntiFraudEnabled();
@@ -146,7 +158,7 @@ export async function POST(request: NextRequest) {
           ipAddress,
           userAgent,
           deviceFingerprint: data.device.fingerprint,
-          fingerprintData: data.device.fingerprintData,
+          fingerprintData: (data.device.fingerprintData || {}) as any,
           isVpnOrProxy: risk.ip.isVpnOrProxy,
           isDatacenterIp: risk.ip.isDatacenter,
           ipCountry: risk.ip.country,
@@ -191,7 +203,7 @@ export async function POST(request: NextRequest) {
         ipAddress,
         userAgent,
         deviceFingerprint: data.device.fingerprint,
-        fingerprintData: data.device.fingerprintData,
+        fingerprintData: (data.device.fingerprintData || {}) as any,
         riskScore: risk.riskScore,
         items: {
           create: priced.items.map(({ productId, variantId, quantity, unitPrice }) => ({

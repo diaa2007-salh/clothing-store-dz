@@ -55,6 +55,22 @@ body {
   display: inline-block;
 }
 
+/* شريط الإعلانات العلوي (AnnouncementBar.tsx) — تبديل نص بسيط على الجوال،
+   يُعطَّل تلقائيًا عبر كتلة prefers-reduced-motion أدناه مثل أي انيميشن آخر */
+@keyframes announcement-fade {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-announcement {
+  animation: announcement-fade 0.4s ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

@@ -2,9 +2,12 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { ProductCard, type ProductCardData } from "@/components/shop/ProductCard";
+import { WilayaShippingCalculator } from "@/components/shop/WilayaShippingCalculator";
+import { ReviewsSection } from "@/components/shop/ReviewsSection";
 
 export default async function HomePage() {
-  const [bestSellers, seasonal] = await Promise.all([getBestSellersThisWeek(), getSeasonalPicks()]);
+  const [bestSellersResult, seasonal] = await Promise.all([getBestSellersThisWeek(), getSeasonalPicks()]);
+  const { products: bestSellers, isRealData: hasRealBestSellers } = bestSellersResult;
 
   return (
     <main>
@@ -37,13 +40,22 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* الأكثر مبيعًا هذا الأسبوع */}
+      {/* الأكثر مبيعًا — العنوان والشارة يظهران فقط لو كانت بيانات مبيعات حقيقية،
+          وإلا فهي "مختارات لكم" بصدق بدل ادّعاء رواج غير موجود بعد */}
       {bestSellers.length > 0 && (
-        <ProductSection title="الأكثر مبيعًا هذا الأسبوع" products={bestSellers} />
+        <ProductSection
+          title={hasRealBestSellers ? "الأكثر مبيعًا هذا الأسبوع" : "مختارات لكم"}
+          products={hasRealBestSellers ? bestSellers.map((p) => ({ ...p, isBestSeller: true })) : bestSellers}
+        />
       )}
 
-      {/* التشكيلة الموسمية */}
       {seasonal.length > 0 && <ProductSection title="التشكيلة الموسمية" products={seasonal} />}
+
+      <div className="px-4 py-4">
+        <WilayaShippingCalculator />
+      </div>
+
+      <ReviewsSection />
     </main>
   );
 }
@@ -82,7 +94,9 @@ function ProductSection({ title, products }: { title: string; products: ProductC
   );
 }
 
-async function getBestSellersThisWeek(): Promise<ProductCardData[]> {
+const VARIANT_SELECT = { id: true, size: true, color: true, stock: true } as const;
+
+async function getBestSellersThisWeek(): Promise<{ products: ProductCardData[]; isRealData: boolean }> {
   const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
   const grouped = (await prisma.orderItem.groupBy({
@@ -91,24 +105,30 @@ async function getBestSellersThisWeek(): Promise<ProductCardData[]> {
     _sum: { quantity: true },
     orderBy: { _sum: { quantity: "desc" } },
     take: 8,
-  })) as { productId: string; _sum: { quantity: number | null } }[];
+  } as any)) as { productId: string; _sum: { quantity: number | null } }[];
 
   if (grouped.length === 0) {
-    // متجر جديد بلا مبيعات فعلية بعد — نعرض المنتجات المُميَّزة بدل قسم فارغ
-    return getFeaturedFallback();
+    // متجر جديد بلا مبيعات فعلية بعد — نعرض المنتجات المُميَّزة، ونُخبر
+    // المستدعي أن هذه ليست بيانات مبيعات حقيقية (isRealData: false) حتى لا
+    // تُعرض شارة/عنوان "الأكثر مبيعًا" على منتجات لم تُبَع فعليًا بعد
+    return { products: await getFeaturedFallback(), isRealData: false };
   }
 
   const products = await prisma.product.findMany({
     where: { id: { in: grouped.map((g) => g.productId) }, isActive: true },
-    include: { images: { take: 1, orderBy: { displayOrder: "asc" } } },
+    include: {
+      images: { take: 2, orderBy: { displayOrder: "asc" } },
+      variants: { select: VARIANT_SELECT },
+    },
   });
 
-  // نحافظ على ترتيب الأكثر مبيعًا (groupBy لا يضمن نفس ترتيب findMany)
   const byId = new Map(products.map((p) => [p.id, p]));
-  return grouped
+  const ordered = grouped
     .map((g) => byId.get(g.productId))
     .filter((p): p is NonNullable<typeof p> => Boolean(p))
     .map(toCardData);
+
+  return { products: ordered, isRealData: true };
 }
 
 async function getFeaturedFallback(): Promise<ProductCardData[]> {
@@ -116,7 +136,10 @@ async function getFeaturedFallback(): Promise<ProductCardData[]> {
     where: { isActive: true, isFeatured: true },
     take: 8,
     orderBy: { createdAt: "desc" },
-    include: { images: { take: 1, orderBy: { displayOrder: "asc" } } },
+    include: {
+      images: { take: 2, orderBy: { displayOrder: "asc" } },
+      variants: { select: VARIANT_SELECT },
+    },
   });
   return products.map(toCardData);
 }
@@ -127,7 +150,10 @@ async function getSeasonalPicks(): Promise<ProductCardData[]> {
     where: { isActive: true, OR: [{ season }, { season: "ALL_SEASON" }] },
     take: 8,
     orderBy: { createdAt: "desc" },
-    include: { images: { take: 1, orderBy: { displayOrder: "asc" } } },
+    include: {
+      images: { take: 2, orderBy: { displayOrder: "asc" } },
+      variants: { select: VARIANT_SELECT },
+    },
   });
   return products.map(toCardData);
 }
@@ -141,19 +167,24 @@ function currentSeason(): "WINTER" | "SPRING" | "SUMMER" | "AUTUMN" {
 }
 
 function toCardData(p: {
+  id: string;
   slug: string;
   name: string;
   price: unknown;
   compareAtPrice: unknown;
   images: { url: string }[];
   isFeatured: boolean;
+  variants: { id: string; size: string | null; color: string | null; stock: number }[];
 }): ProductCardData {
   return {
+    id: p.id,
     slug: p.slug,
     name: p.name,
     price: Number(p.price),
     compareAtPrice: p.compareAtPrice ? Number(p.compareAtPrice) : null,
     imageUrl: p.images[0]?.url ?? null,
+    secondaryImageUrl: p.images[1]?.url ?? null,
     isFeatured: p.isFeatured,
+    variants: p.variants,
   };
 }
